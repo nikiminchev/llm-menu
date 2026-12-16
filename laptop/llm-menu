@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# llm-menu — laptop (native Fedora Linux)
+# Prereqs: sudo dnf install -y llama-cpp jq ; models in ~/models/*.gguf
+
+MODELS_DIR="$HOME/models"
+PORT=8080
+URL="https://chat.mistral.ai"
+TABLET_IP_FILE="$HOME/.llm-tablet-ip"
+BROWSER_FILE="$HOME/.llm-browser"
+
+# --- terminal chat over the OpenAI-compatible API (streaming) ---
+chat() {
+    local base="$1" model="$2"
+    echo "Chatting with $model at $base.  ('/quit' to exit, '/reset' clears history)"
+    local hist=() sys='{ "role": "system", "content": "You are a helpful assistant. Answer briefly, in the language of the question." }'
+    while IFS= read -r -p $'\nYou: ' line; do
+        [ "$line" = "/quit" ] && break
+        [ "$line" = "/reset" ] && { hist=(); echo "(history cleared)"; continue; }
+        [ -z "$line" ] && continue
+        hist+=("{ \"role\": \"user\", \"content\": \"$line\" }")
+        local msgs="[$(printf '%s,' "${hist[@]}")null]"; msgs=${msgs%,null]}
+        printf 'Assistant: '
+        curl -sN "$base/v1/chat/completions" -H 'Content-Type: application/json' \
+             -d "{\"model\": \"$model\", \"messages\": [$sys, $msgs], \"stream\": true}" \
+          | grep '^data: ' | sed 's/^data: //' \
+          | jq -r 'select(.choices[0].delta.content != null) | .choices[0].delta.content' 2>/dev/null \
+          | while IFS= read -r chunk; do printf '%s' "$chunk"; done
+        echo
+    done
+}
+
+open_chat() {
+    # $1 = 1 (default) | 2 (Firefox) | 3 (Chrome)
+    case "$1" in
+    1) xdg-open "$URL" >/dev/null 2>&1 & ;;
+    2) firefox "$URL" >/dev/null 2>&1 & ;;
+    3) (google-chrome "$URL" >/dev/null 2>&1 || chromium "$URL" >/dev/null 2>&1) & ;;
+    esac
+    echo "Opened Le Chat."
+}
+
+while true; do
+    echo
+    echo "=== LLM menu (laptop) ==="
+    echo "  1) Local server + chat with a local model"
+    echo "  2) Chat with the tablet (llama-server on port $PORT)"
+    echo "  3) Le Chat (chat.mistral.ai) in a browser"
+    echo "  0) Exit"
+    read -r -p "Choice: " opt
+
+    case "$opt" in
+    1)
+        mapfile -t MODELS < <(ls -1 "$MODELS_DIR"/*.gguf 2>/dev/null)
+        if [ ${#MODELS[@]} -eq 0 ]; then
+            echo "No models in $MODELS_DIR. Download a GGUF there first."
+            continue
+        fi
+        echo "Available models:"
+        for i in "${!MODELS[@]}"; do echo "  $((i+1))) $(basename "${MODELS[$i]}")"; done
+        read -r -p "Number: " n
+        MODEL="${MODELS[$((n-1))]}"
+        [ -z "$MODEL" ] && continue
+        echo "Starting llama-server on 127.0.0.1:$PORT (Ctrl+C stops)..."
+        llama-server -m "$MODEL" -c 4096 --host 127.0.0.1 --port "$PORT" &
+        SERVER_PID=$!
+        for i in $(seq 1 120); do
+            curl -s "http://127.0.0.1:$PORT/health" | grep -q '"ok"' && break
+            sleep 1
+        done
+        chat "http://127.0.0.1:$PORT" "$(basename "$MODEL")"
+        kill "$SERVER_PID" 2>/dev/null
+        ;;
+    2)
+        IP="$([ -f "$TABLET_IP_FILE" ] && cat "$TABLET_IP_FILE")"
+        read -r -p "Tablet IP [$IP]: " newip
+        [ -n "$newip" ] && IP="$newip" && echo "$IP" > "$TABLET_IP_FILE"
+        [ -z "$IP" ] && { echo "No IP given."; continue; }
+        if ! curl -s "http://$IP:$PORT/health" | grep -q '"ok"'; then
+            echo "Tablet server not responding. Start ~/llm-menu on the tablet first."
+            continue
+        fi
+        MODEL=$(curl -s "http://$IP:$PORT/v1/models" | jq -r '.data[0].id // "?"')
+        chat "http://$IP:$PORT" "$MODEL"
+        ;;
+    3)
+        SAVED="$([ -f "$BROWSER_FILE" ] && cat "$BROWSER_FILE")"
+        if [ -n "$SAVED" ]; then
+            read -r -p "Browser [Enter = $SAVED, 0 = ask again]: " b
+            [ -z "$b" ] && b="$SAVED"
+            if [ "$b" = "0" ]; then
+                rm -f "$BROWSER_FILE"; SAVED=""; b=""
+            fi
+        else
+            b=""
+        fi
+        if [ -z "$b" ]; then
+            echo "Which browser?"
+            echo "  1) Default (xdg-open)"
+            echo "  2) Firefox"
+            echo "  3) Chrome / Chromium"
+            read -r -p "Choice: " b
+            case "$b" in
+            1|2|3) ;;
+            *) continue ;;
+            esac
+            read -r -p "Remember this choice? (y/N): " save
+            if [ "$save" = "y" ] || [ "$save" = "Y" ]; then
+                echo "$b" > "$BROWSER_FILE"
+            fi
+        fi
+        open_chat "$b"
+        ;;
+    0) exit 0 ;;
+    esac
+done

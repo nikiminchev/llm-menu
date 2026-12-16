@@ -1,0 +1,75 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# llm-menu — Android tablet (Termux + Fedora proot)
+# Prereqs: proot-distro login fedora -- dnf install -y llama-cpp
+# Models live in /root/models (seen from inside the proot distro)
+
+MODELS_DIR="/root/models"   # as seen by Fedora
+PORT=8080
+URL="https://chat.mistral.ai"
+BROWSER_FILE="$HOME/.llm-browser"
+
+open_chat() {
+    # $1 = 1 (default) | 2 (Firefox) | 3 (Chrome)
+    case "$1" in
+    1) termux-am start -a android.intent.action.VIEW -d "$URL" ;;
+    2) termux-am start -a android.intent.action.VIEW -d "$URL" -p org.mozilla.firefox ;;
+    3) termux-am start -a android.intent.action.VIEW -d "$URL" -p com.android.chrome ;;
+    esac
+}
+
+while true; do
+    echo
+    echo "=== LLM menu (tablet) ==="
+    echo "  1) Start a local model (llama-server on port $PORT)"
+    echo "  2) Le Chat (chat.mistral.ai) in a browser"
+    echo "  0) Exit"
+    read -r -p "Choice: " opt
+
+    case "$opt" in
+    1)
+        # the model list is taken FROM Fedora (Termux and proot paths differ)
+        mapfile -t MODELS < <(proot-distro login fedora -- bash -c "ls -1 $MODELS_DIR/*.gguf" 2>/dev/null)
+        if [ ${#MODELS[@]} -eq 0 ]; then
+            echo "No models in $MODELS_DIR. Download a GGUF inside proot first."
+            continue
+        fi
+        echo "Available models:"
+        for i in "${!MODELS[@]}"; do echo "  $((i+1))) $(basename "${MODELS[$i]}")"; done
+        read -r -p "Number: " n
+        MODEL="$(basename "${MODELS[$((n-1))]}" 2>/dev/null)"
+        [ -z "$MODEL" ] && continue
+        echo "Starting llama-server on 0.0.0.0:$PORT (Ctrl+C stops)..."
+        exec proot-distro login fedora -- bash -c \
+            "llama-server -m '$MODELS_DIR/$MODEL' -c 4096 --host 0.0.0.0 --port $PORT"
+        ;;
+    2)
+        SAVED="$([ -f "$BROWSER_FILE" ] && cat "$BROWSER_FILE")"
+        if [ -n "$SAVED" ]; then
+            read -r -p "Browser [Enter = $SAVED, 0 = ask again]: " b
+            [ -z "$b" ] && b="$SAVED"
+            if [ "$b" = "0" ]; then
+                rm -f "$BROWSER_FILE"; SAVED=""; b=""
+            fi
+        else
+            b=""
+        fi
+        if [ -z "$b" ]; then
+            echo "Which browser?"
+            echo "  1) Default"
+            echo "  2) Firefox"
+            echo "  3) Chrome"
+            read -r -p "Choice: " b
+            case "$b" in
+            1|2|3) ;;
+            *) continue ;;
+            esac
+            read -r -p "Remember this choice? (y/N): " save
+            if [ "$save" = "y" ] || [ "$save" = "Y" ]; then
+                echo "$b" > "$BROWSER_FILE"
+            fi
+        fi
+        open_chat "$b"
+        ;;
+    0) exit 0 ;;
+    esac
+done

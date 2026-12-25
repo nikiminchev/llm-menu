@@ -49,3 +49,5 @@ Fixed in 2026-12-25: the laptop chat now keeps the full conversation history (as
 ## License
 
 MIT — do whatever you like, attribution appreciated.
+
+**If not me, who? If not today, when?**

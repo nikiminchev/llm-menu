@@ -8,24 +8,27 @@ URL="https://chat.mistral.ai"
 TABLET_IP_FILE="$HOME/.llm-tablet-ip"
 BROWSER_FILE="$HOME/.llm-browser"
 
-# --- terminal chat over the OpenAI-compatible API (streaming) ---
+# --- terminal chat over the OpenAI-compatible API (streaming, full history) ---
 chat() {
-    local base="$1" model="$2"
+    local base="$1" model="$2" reply
     echo "Chatting with $model at $base.  ('/quit' to exit, '/reset' clears history)"
     local hist=() sys='{ "role": "system", "content": "You are a helpful assistant. Answer briefly, in the language of the question." }'
     while IFS= read -r -p $'\nYou: ' line; do
         [ "$line" = "/quit" ] && break
         [ "$line" = "/reset" ] && { hist=(); echo "(history cleared)"; continue; }
         [ -z "$line" ] && continue
-        hist+=("{ \"role\": \"user\", \"content\": \"$line\" }")
-        local msgs="[$(printf '%s,' "${hist[@]}")null]"; msgs=${msgs%,null]}
+        hist+=("$(jq -cn --arg c "$line" '{ "role": "user", "content": $c }')")
+        local msgs payload
+        msgs=$(printf '%s\n' "${hist[@]}" | jq -sc '.')
+        payload=$(jq -cn --arg m "$model" --argjson s "$sys" --argjson h "$msgs" '{ "model": $m, "messages": ([$s] + $h), "stream": true }')
         printf 'Assistant: '
-        curl -sN "$base/v1/chat/completions" -H 'Content-Type: application/json' \
-             -d "{\"model\": \"$model\", \"messages\": [$sys, $msgs], \"stream\": true}" \
+        reply=$(curl -sN "$base/v1/chat/completions" -H 'Content-Type: application/json' \
+             -d "$payload" \
           | grep '^data: ' | sed 's/^data: //' \
-          | jq -r 'select(.choices[0].delta.content != null) | .choices[0].delta.content' 2>/dev/null \
-          | while IFS= read -r chunk; do printf '%s' "$chunk"; done
+          | jq -rj 'select(.choices[0].delta.content != null) | .choices[0].delta.content' 2>/dev/null \
+          | tee /dev/tty)
         echo
+        [ -n "$reply" ] && hist+=("$(jq -cn --arg c "$reply" '{ "role": "assistant", "content": $c }')")
     done
 }
 

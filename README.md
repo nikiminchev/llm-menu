@@ -43,7 +43,8 @@ Avoid unverified GGUF conversions: a corrupted weights file loads fine but produ
 
 - **Fedora's llama-cpp package ships without the built-in web UI** — that's why chat goes through the terminal client in the script.
 - **Tablet: opening a URL in a browser** (`termux-am`, `termux-open-url`) fails on Android 12+ with an outdated Termux app (`Could not connect to socket`; `/system/bin/am` gets a SecurityException). Update Termux from F-Droid or GitHub releases, or use the laptop workaround: `adb connect <ip>:5555 && adb shell am start -a android.intent.action.VIEW -d "https://chat.mistral.ai"`.
-- The laptop chat keeps only user messages in the conversation history (assistant replies are not appended yet).
+
+Fixed in 2026-12-25: the laptop chat now keeps the full conversation history (assistant replies are appended to the context, streamed live and captured via `tee /dev/tty`; message JSON is built with `jq`, so quotes, backslashes and newlines in your text no longer break the request).
 
 ## License
 
